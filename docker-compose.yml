@@ -1,0 +1,71 @@
+version: '3.8'
+
+services:
+  toner-system:
+    image: emerchan2025/supra:latest
+    container_name: sistema-toner-zima
+    hostname: toner-system
+    user: "0:0"
+    ports:
+      - "4120:4120"
+    volumes:
+      # Volume persistente para banco de dados - compatível com Zima OS
+      - toner-database:/app/database
+      # Volume para logs (opcional)
+      - toner-logs:/app/logs
+    environment:
+      - NODE_ENV=production
+      - PORT=4120
+      - TZ=America/Sao_Paulo
+      - DATABASE_PATH=/app/database/supply-management.json
+      - NEXTAUTH_URL=http://localhost:4120
+      - NEXTAUTH_SECRET=your-secret-key-here-change-this
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:4120/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    # Limites de recursos para Zima OS
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    # Labels para organização no Zima OS
+    labels:
+      - "com.zima.app.name=Sistema de Gestão de Toner"
+      - "com.zima.app.description=Sistema completo para gerenciamento de suprimentos de impressora"
+      - "com.zima.app.version=1.0"
+      - "com.zima.app.category=productivity"
+      - "com.zima.app.icon=🖨️"
+      - "com.zima.app.url=http://localhost:4120"
+      - "traefik.enable=false"
+
+# Volumes nomeados para persistência de dados
+volumes:
+  toner-database:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /media/ZimaOS-HD/gestao-database/SupraToner
+  toner-logs:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./data/logs
+
+# Rede personalizada para isolamento
+networks:
+  default:
+    name: toner-network
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
