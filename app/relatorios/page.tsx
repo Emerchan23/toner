@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Progress } from "@/components/ui/progress"
 import { Calendar } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { DateInputBR } from "@/components/ui/date-input-br"
 import { CalendarIcon, Download, Filter, Search, TrendingUp, AlertTriangle, Package, Printer } from "lucide-react"
 import { format } from "date-fns"
 import { ptBR } from "date-fns/locale"
@@ -28,6 +29,12 @@ interface Supply {
   category: string
   estimated_days?: number
   status?: string
+  // Novos campos para múltiplos toners
+  color_category?: string
+  consumption_pattern?: string
+  priority_level?: string
+  average_monthly_consumption?: number
+  total_consumed_90_days?: number
 }
 
 interface MaintenanceRecord {
@@ -49,6 +56,12 @@ interface ForecastData {
   forecast_6_months: number
   forecast_12_months: number
   recommended_purchase: number
+  // Novos campos para múltiplos toners
+  color?: string
+  supply_type?: string
+  color_category?: string
+  consumption_pattern?: string
+  purchase_multiplier?: number
 }
 
 interface PrinterBySector {
@@ -80,9 +93,20 @@ interface PrinterConsumption {
     brand: string
     model: string
     type: string
+    color?: string
+    supply_color?: string
+    supply_type?: string
+    category?: string
     quantity: number
   }>
   movements_count: number
+  // Novos campos para múltiplos toners
+  consumption_by_category?: {
+    'toner-preto'?: number
+    'toner-colorido'?: number
+    'tinta'?: number
+  }
+  primary_supply_type?: string
 }
 
 const COLORS = ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#F97316', '#06B6D4', '#84CC16', '#EC4899', '#6366F1', '#14B8A6', '#F59E0B']
@@ -102,8 +126,8 @@ export default function RelatoriosPage() {
   const [maintenanceRecords, setMaintenanceRecords] = useState<MaintenanceRecord[]>([])
   const [filteredMaintenance, setFilteredMaintenance] = useState<MaintenanceRecord[]>([])
   const [selectedPrinter, setSelectedPrinter] = useState("all")
-  const [maintenanceDateFrom, setMaintenanceDateFrom] = useState<Date>()
-  const [maintenanceDateTo, setMaintenanceDateTo] = useState<Date>()
+  const [maintenanceDateFrom, setMaintenanceDateFrom] = useState<string>("")
+  const [maintenanceDateTo, setMaintenanceDateTo] = useState<string>("")
   const [printers, setPrinters] = useState<{id: number, name: string}[]>([])
 
   // Estados para Previsão de Compra
@@ -192,11 +216,11 @@ export default function RelatoriosPage() {
     }
 
     if (maintenanceDateFrom) {
-      filtered = filtered.filter(record => new Date(record.date) >= maintenanceDateFrom)
+      filtered = filtered.filter(record => record.date >= maintenanceDateFrom)
     }
 
     if (maintenanceDateTo) {
-      filtered = filtered.filter(record => new Date(record.date) <= maintenanceDateTo)
+      filtered = filtered.filter(record => record.date <= maintenanceDateTo)
     }
 
     setFilteredMaintenance(filtered)
@@ -226,8 +250,19 @@ export default function RelatoriosPage() {
       if (response.ok) {
         const data = await response.json()
         console.log('📊 Dados recebidos da API toners:', data)
-        setSupplies(data.supplies || [])
-        console.log('✅ Suprimentos carregados:', data.supplies?.length || 0)
+        
+        // Mapear dados para incluir novos campos de múltiplos toners
+        const mappedSupplies = (data.supplies || []).map((supply: any) => ({
+          ...supply,
+          color_category: supply.color_category || (supply.color === 'preto' ? 'toner-preto' : 'toner-colorido'),
+          consumption_pattern: supply.consumption_pattern || 'normal',
+          priority_level: supply.priority_level || 'normal',
+          average_monthly_consumption: supply.average_monthly_consumption || 0,
+          total_consumed_90_days: supply.total_consumed_90_days || 0
+        }))
+        
+        setSupplies(mappedSupplies)
+        console.log('✅ Suprimentos carregados:', mappedSupplies.length)
       } else {
         console.error('❌ Erro ao carregar suprimentos:', response.status, response.statusText)
         const errorText = await response.text()
@@ -321,7 +356,13 @@ export default function RelatoriosPage() {
             monthly_usage: item.consumption?.averageMonthlyConsumption || 0,
             forecast_6_months: Math.round((item.consumption?.averageMonthlyConsumption || 0) * 6),
             forecast_12_months: Math.round((item.consumption?.averageMonthlyConsumption || 0) * 12),
-            recommended_purchase: item.forecast?.recommendedPurchase || 0
+            recommended_purchase: item.forecast?.recommendedPurchase || 0,
+            // Novos campos para múltiplos toners
+            color: item.supply?.color || 'N/A',
+            supply_type: item.supply?.type || 'toner',
+            color_category: item.forecast?.colorCategory || 'toner-colorido',
+            consumption_pattern: item.forecast?.consumptionPattern || 'normal',
+            purchase_multiplier: item.forecast?.purchaseMultiplier || 1.0
           }))
           
           console.log('🔄 Mapped forecast data:', mappedData)
@@ -616,7 +657,9 @@ export default function RelatoriosPage() {
   const suppliesChartData = filteredSupplies.map(supply => ({
     name: supply.model,
     estoque: supply.quantity,
-    minimo: supply.minimum_stock
+    minimo: supply.minimum_stock,
+    cor: supply.color,
+    categoria: supply.color_category || supply.category
   }))
 
   const maintenanceCostData = filteredMaintenance.reduce((acc, record) => {
@@ -646,7 +689,10 @@ export default function RelatoriosPage() {
     model: item.model,
     atual: item.current_stock,
     previsao6m: item.forecast_6_months,
-    previsao12m: item.forecast_12_months
+    previsao12m: item.forecast_12_months,
+    cor: item.color,
+    tipo: item.supply_type,
+    categoria: item.color_category
   }))
 
   const sectorConsumptionData = filteredPrintersBySector.reduce((acc, printer) => {
@@ -804,12 +850,14 @@ export default function RelatoriosPage() {
                       <TableHead>Mínimo</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Dias Restantes</TableHead>
+                      <TableHead>Consumo Médio/Mês</TableHead>
+                      <TableHead>Padrão de Uso</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {loading ? (
                       <TableRow>
-                        <TableCell colSpan={8} className="text-center py-8">
+                        <TableCell colSpan={10} className="text-center py-8">
                           <div className="flex items-center justify-center gap-2">
                             <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-gray-900"></div>
                             Carregando suprimentos...
@@ -818,7 +866,7 @@ export default function RelatoriosPage() {
                       </TableRow>
                     ) : filteredSupplies.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={8} className="text-center py-8 text-gray-500">
+                        <TableCell colSpan={10} className="text-center py-8 text-gray-500">
                           {supplies.length === 0 ? 'Nenhum suprimento encontrado no banco de dados' : 'Nenhum suprimento corresponde aos filtros aplicados'}
                         </TableCell>
                       </TableRow>
@@ -829,8 +877,22 @@ export default function RelatoriosPage() {
                           <TableRow key={`${supply.id}-${index}`}>
                             <TableCell className="font-medium">{supply.model}</TableCell>
                             <TableCell>{supply.brand}</TableCell>
-                            <TableCell>{supply.color}</TableCell>
-                            <TableCell>{supply.category}</TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className={
+                                supply.color === 'preto' ? 'bg-gray-100 text-gray-800' :
+                                supply.color === 'ciano' ? 'bg-cyan-100 text-cyan-800' :
+                                supply.color === 'magenta' ? 'bg-pink-100 text-pink-800' :
+                                supply.color === 'amarelo' ? 'bg-yellow-100 text-yellow-800' :
+                                'bg-blue-100 text-blue-800'
+                              }>
+                                {supply.color}
+                              </Badge>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant="secondary">
+                                {supply.color_category || supply.category}
+                              </Badge>
+                            </TableCell>
                             <TableCell>{supply.quantity}</TableCell>
                             <TableCell>{supply.minimum_stock}</TableCell>
                             <TableCell>
@@ -844,6 +906,17 @@ export default function RelatoriosPage() {
                             </TableCell>
                             <TableCell>
                               {supply.estimated_days && supply.estimated_days > 0 ? `${supply.estimated_days} dias` : 'N/A'}
+                            </TableCell>
+                            <TableCell>
+                              {supply.average_monthly_consumption ? `${supply.average_monthly_consumption.toFixed(1)}` : 'N/A'}
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant={
+                                supply.consumption_pattern === 'alto' ? 'destructive' :
+                                supply.consumption_pattern === 'medio' ? 'secondary' : 'default'
+                              }>
+                                {supply.consumption_pattern || 'normal'}
+                              </Badge>
                             </TableCell>
                           </TableRow>
                         )
@@ -892,39 +965,23 @@ export default function RelatoriosPage() {
                   </SelectContent>
                 </Select>
 
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button variant="outline" className="flex items-center gap-2">
-                      <CalendarIcon className="h-4 w-4" />
-                      {maintenanceDateFrom ? format(maintenanceDateFrom, 'dd/MM/yyyy') : 'Data inicial'}
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0">
-                    <Calendar
-                      mode="single"
-                      selected={maintenanceDateFrom}
-                      onSelect={setMaintenanceDateFrom}
-                      initialFocus
-                    />
-                  </PopoverContent>
-                </Popover>
+                <div className="flex flex-col gap-2">
+                  <label className="text-sm font-medium">Data inicial</label>
+                  <DateInputBR
+                    value={maintenanceDateFrom}
+                    onChange={setMaintenanceDateFrom}
+                    className="w-40"
+                  />
+                </div>
 
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button variant="outline" className="flex items-center gap-2">
-                      <CalendarIcon className="h-4 w-4" />
-                      {maintenanceDateTo ? format(maintenanceDateTo, 'dd/MM/yyyy') : 'Data final'}
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0">
-                    <Calendar
-                      mode="single"
-                      selected={maintenanceDateTo}
-                      onSelect={setMaintenanceDateTo}
-                      initialFocus
-                    />
-                  </PopoverContent>
-                </Popover>
+                <div className="flex flex-col gap-2">
+                  <label className="text-sm font-medium">Data final</label>
+                  <DateInputBR
+                    value={maintenanceDateTo}
+                    onChange={setMaintenanceDateTo}
+                    className="w-40"
+                  />
+                </div>
               </div>
 
               {/* Gráfico de Custos por Mês */}
@@ -1044,17 +1101,36 @@ export default function RelatoriosPage() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Modelo</TableHead>
+                      <TableHead>Cor</TableHead>
+                      <TableHead>Tipo</TableHead>
                       <TableHead>Estoque Atual</TableHead>
                       <TableHead>Uso Mensal</TableHead>
                       <TableHead>Previsão 6m</TableHead>
                       <TableHead>Previsão 12m</TableHead>
                       <TableHead>Compra Recomendada</TableHead>
+                      <TableHead>Padrão de Consumo</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {forecastData.map((item, index) => (
                       <TableRow key={index}>
                         <TableCell className="font-medium">{item.model}</TableCell>
+                        <TableCell>
+                          <Badge variant="outline" className={
+                            item.color === 'preto' ? 'bg-gray-100 text-gray-800' :
+                            item.color === 'ciano' ? 'bg-cyan-100 text-cyan-800' :
+                            item.color === 'magenta' ? 'bg-pink-100 text-pink-800' :
+                            item.color === 'amarelo' ? 'bg-yellow-100 text-yellow-800' :
+                            'bg-blue-100 text-blue-800'
+                          }>
+                            {item.color || 'N/A'}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="secondary">
+                            {item.supply_type || 'toner'}
+                          </Badge>
+                        </TableCell>
                         <TableCell>{item.current_stock}</TableCell>
                         <TableCell>{item.monthly_usage}</TableCell>
                         <TableCell>{item.forecast_6_months}</TableCell>
@@ -1062,6 +1138,14 @@ export default function RelatoriosPage() {
                         <TableCell>
                           <Badge variant={item.recommended_purchase > 0 ? "destructive" : "default"}>
                             {item.recommended_purchase > 0 ? `${item.recommended_purchase} unidades` : 'Não necessário'}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={
+                            item.consumption_pattern === 'alto' ? 'destructive' :
+                            item.consumption_pattern === 'medio' ? 'secondary' : 'default'
+                          }>
+                            {item.consumption_pattern || 'normal'}
                           </Badge>
                         </TableCell>
                       </TableRow>
@@ -1409,6 +1493,8 @@ export default function RelatoriosPage() {
                               <TableHead>Setor</TableHead>
                               <TableHead>Subsetor</TableHead>
                               <TableHead>Responsável</TableHead>
+                              <TableHead>Tipo Principal</TableHead>
+                              <TableHead>Consumo por Categoria</TableHead>
                               <TableHead className="text-right">Consumo Total</TableHead>
                               <TableHead className="text-right">Média Mensal</TableHead>
                               <TableHead className="text-right">Movimentações</TableHead>
@@ -1431,6 +1517,22 @@ export default function RelatoriosPage() {
                                   <TableCell>{printer.sector_name}</TableCell>
                                   <TableCell>{printer.subsector_name || 'N/A'}</TableCell>
                                   <TableCell>{printer.subsector_responsible || 'N/A'}</TableCell>
+                                  <TableCell>
+                                    <Badge variant="secondary">
+                                      {printer.primary_supply_type || 'toner'}
+                                    </Badge>
+                                  </TableCell>
+                                  <TableCell>
+                                    <div className="space-y-1">
+                                      {printer.consumption_by_category && Object.entries(printer.consumption_by_category).map(([category, data], idx) => (
+                                        <div key={idx} className="text-xs">
+                                          <Badge variant="outline" className="mr-1">
+                                            {category}: {data.quantity}
+                                          </Badge>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </TableCell>
                                   <TableCell className="text-right">
                                     {printer.total_consumption}
                                   </TableCell>

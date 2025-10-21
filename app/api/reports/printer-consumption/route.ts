@@ -99,16 +99,28 @@ export async function GET(request: NextRequest) {
       const monthsInPeriod = periodDays / 30
       const averageMonthlyConsumption = monthsInPeriod > 0 ? totalConsumption / monthsInPeriod : 0
       
-      // Detalhes dos suprimentos consumidos
+      // Detalhes dos suprimentos consumidos - agrupados por tipo e cor
       const suppliesConsumed = printerMovements.reduce((acc, movement) => {
-        const key = `${movement.supply_brand} ${movement.supply_model}`
+        // Buscar dados completos do suprimento
+        const supply = allSupplies.find((s: any) => s.id === movement.supply_id)
+        const supplyColor = supply?.color || 'N/A'
+        const supplyType = supply?.type || movement.supply_type || 'N/A'
+        
+        // Criar chave única por tipo e cor para agrupar corretamente
+        const key = `${movement.supply_brand} ${movement.supply_model} ${supplyType} ${supplyColor}`
+        
         if (!acc[key]) {
           acc[key] = {
             name: movement.supply_name,
             brand: movement.supply_brand,
             model: movement.supply_model,
-            type: movement.supply_type,
-            quantity: 0
+            type: supplyType,
+            color: supplyColor,
+            quantity: 0,
+            // Adicionar categoria para análise
+            category: supplyType === 'toner' && (supplyColor === 'PRETO' || supplyColor === 'BLACK') ? 'toner-preto' :
+                     supplyType === 'toner' && ['CIANO', 'CYAN', 'MAGENTA', 'AMARELO', 'YELLOW'].includes(supplyColor.toUpperCase()) ? 'toner-colorido' :
+                     supplyType === 'tinta' ? 'tinta' : 'outros'
           }
         }
         acc[key].quantity += movement.quantity || 0
@@ -145,6 +157,30 @@ export async function GET(request: NextRequest) {
         printerName = `Impressora ${printer.id}`;
       }
 
+      // Calcular estatísticas por categoria de suprimento
+      const suppliesArray = Object.values(suppliesConsumed)
+      const consumptionByCategory = suppliesArray.reduce((acc: any, supply: any) => {
+        const category = supply.category
+        if (!acc[category]) {
+          acc[category] = {
+            totalQuantity: 0,
+            suppliesCount: 0,
+            averageConsumption: 0
+          }
+        }
+        acc[category].totalQuantity += supply.quantity
+        acc[category].suppliesCount += 1
+        return acc
+      }, {})
+      
+      // Calcular médias por categoria
+      Object.keys(consumptionByCategory).forEach(category => {
+        const categoryData = consumptionByCategory[category]
+        categoryData.averageConsumption = categoryData.suppliesCount > 0 
+          ? Math.round((categoryData.totalQuantity / categoryData.suppliesCount) * 100) / 100 
+          : 0
+      })
+
       return {
         printer_id: printer.id,
         printer_name: printerName,
@@ -157,8 +193,16 @@ export async function GET(request: NextRequest) {
         tags: printer.tags,
         total_consumption: totalConsumption,
         average_monthly_consumption: Math.round(averageMonthlyConsumption * 100) / 100,
-        supplies_consumed: Object.values(suppliesConsumed),
-        movements_count: printerMovements.length
+        supplies_consumed: suppliesArray,
+        movements_count: printerMovements.length,
+        // Adicionar análise por categoria de suprimento
+        consumption_by_category: consumptionByCategory,
+        // Identificar tipo predominante de suprimento usado
+        primary_supply_type: suppliesArray.length > 0 
+          ? suppliesArray.reduce((prev: any, current: any) => 
+              prev.quantity > current.quantity ? prev : current
+            ).category 
+          : 'N/A'
       }
     })
     

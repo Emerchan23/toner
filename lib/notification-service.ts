@@ -1,4 +1,5 @@
 import { getDb } from '@/lib/db'
+import { toSaoPauloISO } from '@/lib/utils'
 
 export interface NotificationRule {
   type: string
@@ -17,9 +18,52 @@ const DEFAULT_THRESHOLDS = {
   LOW_INK_STOCK: 10
 }
 
-// Função para criar notificação no banco
+// Função para verificar se o usuário tem preferência habilitada para um tipo de notificação
+async function userHasNotificationEnabled(userId: number, notificationType: string): Promise<boolean> {
+  try {
+    const db = await getDb()
+    const preferences = db.user_notification_preferences || []
+    const userPrefs = preferences.find((pref: any) => pref.user_id === userId)
+    
+    if (!userPrefs) {
+      // Se não há preferências definidas, assumir que todas estão habilitadas
+      return true
+    }
+    
+    // Mapear tipos de notificação para as preferências
+    const typeMapping: { [key: string]: string } = {
+      'low_stock': 'low_stock',
+      'low_supply_stock': 'low_stock',
+      'low_printer_stock': 'low_stock',
+      'low_toner_stock': 'low_stock',
+      'low_ink_stock': 'low_stock',
+      'damaged_printer': 'printer_issues',
+      'printer_offline': 'printer_issues',
+      'printer_error': 'printer_issues',
+      'high_consumption': 'consumption_alerts',
+      'maintenance_due': 'maintenance_alerts',
+      'forecast_alert': 'forecast_alerts',
+      'report_ready': 'report_notifications'
+    }
+    
+    const prefKey = typeMapping[notificationType] || notificationType
+    return userPrefs[prefKey] === true || userPrefs[prefKey] === 1
+  } catch (error) {
+    console.error('Error checking user notification preferences:', error)
+    return true // Em caso de erro, permitir notificação
+  }
+}
+
+// Função para criar notificação no banco (com verificação de preferências)
 async function createNotification(userId: number, type: string, title: string, message: string, priority: 'low' | 'medium' | 'high' = 'medium') {
   try {
+    // Verificar se o usuário tem essa notificação habilitada
+    const hasPreference = await userHasNotificationEnabled(userId, type)
+    if (!hasPreference) {
+      console.log(`Notification ${type} skipped for user ${userId} - disabled in preferences`)
+      return
+    }
+    
     const db = await getDb()
     const notifications = db.notifications || []
     
@@ -30,7 +74,7 @@ async function createNotification(userId: number, type: string, title: string, m
       title,
       message,
       priority,
-      created_at: new Date().toISOString(),
+      created_at: toSaoPauloISO(),
       read: false
     }
     
@@ -62,11 +106,26 @@ async function createNotificationForAllUsers(type: string, title: string, messag
   }
 }
 
+// Configurações de frequência para diferentes tipos de notificação (em horas)
+const NOTIFICATION_FREQUENCY = {
+  'low_stock': 6,           // Estoque baixo: a cada 6 horas
+  'printer_offline': 2,     // Impressoras offline: a cada 2 horas (crítico)
+  'printer_issues': 8,      // Problemas de impressora: a cada 8 horas
+  'high_consumption': 24,   // Alto consumo: uma vez por dia
+  'maintenance_due': 48,    // Manutenção: a cada 2 dias
+  'forecast_alert': 72,     // Previsões: a cada 3 dias
+  'report_ready': 12,       // Relatórios: a cada 12 horas
+  'default': 24             // Padrão: uma vez por dia
+}
+
 // Função para verificar se uma notificação similar já existe (evitar spam)
-async function hasRecentNotification(type: string, hours: number = 24): Promise<boolean> {
+async function hasRecentNotification(type: string, customHours?: number): Promise<boolean> {
   try {
     const db = await getDb()
     const notifications = db.notifications || []
+    
+    // Usar frequência personalizada ou padrão do tipo
+    const hours = customHours || NOTIFICATION_FREQUENCY[type] || NOTIFICATION_FREQUENCY.default
     const cutoffTime = new Date(Date.now() - hours * 60 * 60 * 1000)
     
     const recentNotifications = notifications.filter((notification: any) => 
@@ -74,34 +133,99 @@ async function hasRecentNotification(type: string, hours: number = 24): Promise<
       new Date(notification.created_at) > cutoffTime
     )
     
-    return recentNotifications.length > 0
+    if (recentNotifications.length > 0) {
+      console.log(`Notification ${type} skipped - recent notification found within ${hours} hours`)
+      return true
+    }
+    
+    return false
   } catch (error) {
     console.error('Error checking recent notifications:', error)
     return false
   }
 }
 
-// 1. Verificar impressoras danificadas/com problemas
+// Função para limpar notificações antigas (manter apenas dos últimos 30 dias)
+async function cleanupOldNotifications(): Promise<void> {
+  try {
+    const db = await getDb()
+    const notifications = db.notifications || []
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+    
+    const recentNotifications = notifications.filter((notification: any) => 
+      new Date(notification.created_at) > thirtyDaysAgo
+    )
+    
+    if (recentNotifications.length !== notifications.length) {
+      db.notifications = recentNotifications
+      
+      // Salvar no arquivo
+      const fs = require('fs')
+      const path = require('path')
+      const dbPath = path.resolve(process.cwd(), "..", "banco de dados", "supply-management.json")
+      fs.writeFileSync(dbPath, JSON.stringify(db, null, 2))
+      
+      console.log(`Cleaned up ${notifications.length - recentNotifications.length} old notifications`)
+    }
+  } catch (error) {
+    console.error('Error cleaning up old notifications:', error)
+  }
+}
+
+// 1. Verificar impressoras danificadas/com problemas e inoperantes
 async function checkDamagedPrinters(): Promise<boolean> {
   try {
-    if (await hasRecentNotification('damaged_printer', 6)) return false
+    if (await hasRecentNotification('printer_issues', 6)) return false
     
     const db = await getDb()
     const printers = db.printers || []
-    const damagedPrinters = printers.filter((printer: any) => 
-      printer.status === 'Danificada' || printer.status === 'Em Manutenção'
-    )
     
-    if (damagedPrinters.length > 0) {
+    console.log(`[DEBUG] Verificando status de ${printers.length} impressoras`)
+    
+    // Verificar impressoras inoperantes (crítico)
+    const inoperativePrinters = printers.filter((printer: any) => {
+      const isInoperative = printer.status === 'Inoperante' || printer.status === 'Offline' || printer.status === 'Fora de Serviço'
+      if (isInoperative) {
+        console.log(`[DEBUG] Impressora inoperante: ${printer.name || printer.model} - Status: ${printer.status}`)
+      }
+      return isInoperative
+    })
+    
+    // Verificar impressoras danificadas/em manutenção
+    const damagedPrinters = printers.filter((printer: any) => {
+      const isDamaged = printer.status === 'Danificada' || printer.status === 'Em Manutenção'
+      if (isDamaged) {
+        console.log(`[DEBUG] Impressora com problemas: ${printer.name || printer.model} - Status: ${printer.status}`)
+      }
+      return isDamaged
+    })
+    
+    console.log(`[DEBUG] Encontradas: ${inoperativePrinters.length} inoperantes, ${damagedPrinters.length} com problemas`)
+    
+    // Priorizar impressoras inoperantes (crítico)
+    if (inoperativePrinters.length > 0) {
+      const printerNames = inoperativePrinters.map(p => p.name || p.model || 'Impressora').join(', ')
+      console.log(`[DEBUG] Criando notificação crítica para impressoras inoperantes: ${printerNames}`)
       await createNotificationForAllUsers(
-        'damaged_printer',
+        'printer_offline',
+        'CRÍTICO: Impressoras Inoperantes',
+        `${inoperativePrinters.length} impressora(s) inoperante(s): ${printerNames}. Verificação urgente necessária!`,
+        'high'
+      )
+      return true
+    } else if (damagedPrinters.length > 0) {
+      const printerNames = damagedPrinters.map(p => p.name || p.model || 'Impressora').join(', ')
+      console.log(`[DEBUG] Criando notificação para impressoras com problemas: ${printerNames}`)
+      await createNotificationForAllUsers(
+        'printer_issues',
         'Impressoras com Problemas',
-        `${damagedPrinters.length} impressora(s) estão danificadas ou em manutenção e precisam de atenção.`,
+        `${damagedPrinters.length} impressora(s) com problemas: ${printerNames}. Manutenção necessária.`,
         'high'
       )
       return true
     }
     
+    console.log(`[DEBUG] Nenhum problema de impressora encontrado`)
     return false
   } catch (error) {
     console.error('Error checking damaged printers:', error)
@@ -118,33 +242,47 @@ async function checkHighConsumption(): Promise<boolean> {
     const movements = db.movements || []
     const supplies = db.supplies || []
     
+    console.log(`[DEBUG] Verificando consumo de ${movements.length} movimentações`)
+    
     // Verificar consumo dos últimos 30 dias
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
     
-    const recentMovements = movements.filter((movement: any) => 
-      movement.movement_type === 'saida' && 
-      new Date(movement.movement_date) > thirtyDaysAgo
-    )
+    const recentMovements = movements.filter((movement: any) => {
+      const isExit = movement.type === 'saida' || movement.movement_type === 'saida'
+      const isRecent = new Date(movement.movement_date || movement.created_at) > thirtyDaysAgo
+      return isExit && isRecent
+    })
+    
+    console.log(`[DEBUG] Movimentações de saída dos últimos 30 dias: ${recentMovements.length}`)
     
     const consumptionBySupply = recentMovements.reduce((acc: any, movement: any) => {
-      if (!acc[movement.supply_id]) {
-        acc[movement.supply_id] = 0
+      const supplyId = movement.supply_id
+      if (!acc[supplyId]) {
+        acc[supplyId] = 0
       }
-      acc[movement.supply_id] += movement.quantity
+      acc[supplyId] += parseInt(movement.quantity) || 0
       return acc
     }, {})
     
+    console.log(`[DEBUG] Consumo por suprimento:`, consumptionBySupply)
+    
+    // Considerar alto consumo quando > 20 unidades em 30 dias
+    const HIGH_CONSUMPTION_THRESHOLD = 20
+    
     const highConsumption = Object.entries(consumptionBySupply)
-      .filter(([_, total]: [string, any]) => total > DEFAULT_THRESHOLDS.HIGH_CONSUMPTION_PERCENT)
+      .filter(([_, total]: [string, any]) => total > HIGH_CONSUMPTION_THRESHOLD)
       .map(([supplyId, total]: [string, any]) => {
         const supply = supplies.find((s: any) => s.id === supplyId)
         return { nome: supply?.name || 'Desconhecido', total_consumo: total }
       })
       .slice(0, 5)
     
+    console.log(`[DEBUG] Alto consumo encontrado: ${highConsumption.length} itens`)
+    
     if (highConsumption.length > 0) {
       const items = highConsumption.map(item => `${item.nome} (${item.total_consumo} unidades)`).join(', ')
       
+      console.log(`[DEBUG] Criando notificação de alto consumo: ${items}`)
       await createNotificationForAllUsers(
         'high_consumption',
         'Alto Consumo Detectado',
@@ -154,6 +292,7 @@ async function checkHighConsumption(): Promise<boolean> {
       return true
     }
     
+    console.log(`[DEBUG] Nenhum alto consumo detectado`)
     return false
   } catch (error) {
     console.error('Error checking high consumption:', error)
@@ -161,22 +300,57 @@ async function checkHighConsumption(): Promise<boolean> {
   }
 }
 
-// 3. Verificar estoque baixo de suprimentos
+// 3. Verificar estoque baixo de suprimentos (incluindo verificação crítica ≤2)
 async function checkLowSupplyStock(): Promise<boolean> {
   try {
     if (await hasRecentNotification('low_supply_stock', 6)) return false
     
     const db = await getDb()
     const supplies = db.supplies || []
-    const lowStockSupplies = supplies.filter((supply: any) => 
-      (supply.current_stock !== undefined ? supply.current_stock : supply.quantity || 0) <= (supply.min_stock || 10)
-    )
     
-    if (lowStockSupplies.length > 0) {
-      const items = lowStockSupplies.map((item: any) => `${item.name} (${item.current_stock || item.quantity || 0} unidades)`).join(', ')
+    console.log(`[DEBUG] Verificando estoque de ${supplies.length} suprimentos`)
+    
+    // Verificar estoque crítico (≤2 unidades)
+    const criticalStockSupplies = supplies.filter((supply: any) => {
+      const currentStock = supply.current_stock !== undefined ? supply.current_stock : supply.quantity || 0
+      const isCritical = currentStock <= 2
+      if (isCritical) {
+        console.log(`[DEBUG] Estoque crítico encontrado: ${supply.name} - ${currentStock} unidades`)
+      }
+      return isCritical
+    })
+    
+    // Verificar estoque baixo normal (current_stock < min_stock)
+    const lowStockSupplies = supplies.filter((supply: any) => {
+      const currentStock = supply.current_stock !== undefined ? supply.current_stock : supply.quantity || 0
+      const minStock = supply.min_stock || 5
+      const isLowStock = currentStock < minStock && currentStock > 2
+      if (isLowStock) {
+        console.log(`[DEBUG] Estoque baixo encontrado: ${supply.name} - ${currentStock}/${minStock} unidades`)
+      }
+      return isLowStock
+    })
+    
+    console.log(`[DEBUG] Encontrados: ${criticalStockSupplies.length} críticos, ${lowStockSupplies.length} baixos`)
+    
+    // Priorizar notificações críticas
+    if (criticalStockSupplies.length > 0) {
+      const items = criticalStockSupplies.map((item: any) => `${item.name} (${item.current_stock || item.quantity || 0} unidades)`).join(', ')
       
+      console.log(`[DEBUG] Criando notificação crítica: ${items}`)
       await createNotificationForAllUsers(
-        'low_supply_stock',
+        'low_stock',
+        'CRÍTICO: Estoque Muito Baixo',
+        `Estoque crítico (≤2 unidades): ${items}. Ação imediata necessária!`,
+        'high'
+      )
+      return true
+    } else if (lowStockSupplies.length > 0) {
+      const items = lowStockSupplies.map((item: any) => `${item.name} (${item.current_stock || item.quantity || 0}/${item.min_stock} unidades)`).join(', ')
+      
+      console.log(`[DEBUG] Criando notificação de estoque baixo: ${items}`)
+      await createNotificationForAllUsers(
+        'low_stock',
         'Estoque Baixo - Suprimentos',
         `Estoque baixo de suprimentos: ${items}`,
         'medium'
@@ -184,6 +358,7 @@ async function checkLowSupplyStock(): Promise<boolean> {
       return true
     }
     
+    console.log(`[DEBUG] Nenhum problema de estoque encontrado`)
     return false
   } catch (error) {
     console.error('Error checking low supply stock:', error)
@@ -292,8 +467,12 @@ export async function runNotificationChecks(): Promise<void> {
   console.log('Running notification checks...')
   
   try {
+    // Limpar notificações antigas primeiro
+    await cleanupOldNotifications()
+    
     const checks = [
       checkDamagedPrinters,
+      checkLowSupplyStock, // Inclui verificação crítica ≤2
       checkHighConsumption,
       checkLowPrinterStock,
       checkLowTonerStock,
@@ -346,7 +525,8 @@ export async function runManualCheck(type?: string): Promise<void> {
   console.log(`Running manual notification check${type ? ` for ${type}` : ''}...`)
   
   const checks: { [key: string]: () => Promise<boolean> } = {
-    'damaged_printer': checkDamagedPrinters,
+    'printer_issues': checkDamagedPrinters,
+    'low_stock': checkLowSupplyStock,
     'high_consumption': checkHighConsumption,
     'low_printer_stock': checkLowPrinterStock,
     'low_toner_stock': checkLowTonerStock,

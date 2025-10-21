@@ -2,6 +2,7 @@ import { randomUUID } from "crypto"
 import path from "path"
 import fs from "fs"
 import bcrypt from "bcryptjs"
+import { toSaoPauloISO } from './utils'
 
 // Inicializar banco de dados usando JSON como fallback
 let db: any = null
@@ -65,7 +66,9 @@ export async function getDb() {
           subsectors: [],
           maintenance_records: [],
           users: [],
-          company: []
+          company: [],
+          notifications: [],
+          user_notification_preferences: []
         }
         fs.writeFileSync(dbPath, JSON.stringify(initialData, null, 2))
       }
@@ -125,7 +128,9 @@ export class JSONDatabase {
         subsectors: parsed.subsectors || [],
         maintenance_records: parsed.maintenance_records || [],
         users: parsed.users || [],
-        company: parsed.company || []
+        company: parsed.company || [],
+        notifications: parsed.notifications || [],
+        user_notification_preferences: parsed.user_notification_preferences || []
       }
       console.log(`[DEBUG] Data counts - printers: ${result.printers.length}, sectors: ${result.sectors.length}, subsectors: ${result.subsectors.length}`)
       return result
@@ -140,7 +145,9 @@ export class JSONDatabase {
         subsectors: [],
         maintenance_records: [],
         users: [],
-        company: []
+        company: [],
+        notifications: [],
+        user_notification_preferences: []
       }
     }
   }
@@ -195,8 +202,8 @@ export class JSONDatabase {
     const newRecord = {
       ...record,
       id: record.id || generateId(table.slice(0, -1)), // Remove 's' do final
-      created_at: record.created_at || new Date().toISOString(),
-      updated_at: record.updated_at || new Date().toISOString()
+      created_at: record.created_at || toSaoPauloISO(),
+      updated_at: record.updated_at || toSaoPauloISO()
     }
     
     // Garantir que setores tenham o campo is_deposit
@@ -220,7 +227,7 @@ export class JSONDatabase {
     const updatedRecord = {
       ...records[index],
       ...updates,
-      updated_at: new Date().toISOString()
+      updated_at: toSaoPauloISO()
     }
     
     // Garantir que setores tenham o campo is_deposit
@@ -379,8 +386,8 @@ export async function initializeAdminUser(database: JSONDatabase): Promise<void>
       password_hash: hashedPassword,
       role: 'admin',
       active: true,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
+      created_at: toSaoPauloISO(),
+      updated_at: toSaoPauloISO()
     }
     
     // Inserir no banco

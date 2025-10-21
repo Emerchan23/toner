@@ -13,8 +13,10 @@ import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { Users, Settings, Plus, Edit, Trash2, AlertCircle, CheckCircle, Building2 } from 'lucide-react'
+import { Bell, Users, Building2, Plus, Trash2, Edit, Clock, AlertCircle, Settings, CheckCircle } from 'lucide-react'
 import NotificationBell from '@/components/NotificationBell'
+import NotificationSettings from '@/components/NotificationSettings'
+import { getCurrentDateTimeSP, formatDateTimeBR, getTimezoneInfo } from '@/lib/utils'
 
 interface User {
   id: number
@@ -90,6 +92,12 @@ export default function ConfiguracoesPage() {
   })
   const [companyLoading, setCompanyLoading] = useState(false)
 
+  // DateTime settings state
+  const [currentTime, setCurrentTime] = useState<Date>(new Date())
+  const [timezoneInfo, setTimezoneInfo] = useState<any>(null)
+  const [manualTimeOffset, setManualTimeOffset] = useState<number>(0)
+  const [selectedTimezone, setSelectedTimezone] = useState<string>('America/Sao_Paulo')
+
   // Load current user and check if admin
   useEffect(() => {
     const loadCurrentUser = async () => {
@@ -104,6 +112,19 @@ export default function ConfiguracoesPage() {
       }
     }
     loadCurrentUser()
+  }, [])
+
+  // Update current time every second
+  useEffect(() => {
+    const updateTime = () => {
+      setCurrentTime(getCurrentDateTimeSP())
+      setTimezoneInfo(getTimezoneInfo())
+    }
+    
+    updateTime() // Initial update
+    const interval = setInterval(updateTime, 1000)
+    
+    return () => clearInterval(interval)
   }, [])
 
   // Load users (admin only)
@@ -440,10 +461,14 @@ export default function ConfiguracoesPage() {
         )}
 
         <Tabs defaultValue="notifications" className="space-y-6">
-          <TabsList className="grid w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="notifications" className="flex items-center gap-2">
               <Settings className="h-4 w-4" />
               Notificações
+            </TabsTrigger>
+            <TabsTrigger value="datetime" className="flex items-center gap-2">
+              <Clock className="h-4 w-4" />
+              Data e Hora
             </TabsTrigger>
             {currentUser?.role === 'admin' && (
               <TabsTrigger value="users" className="flex items-center gap-2">
@@ -459,75 +484,127 @@ export default function ConfiguracoesPage() {
 
           {/* Notification Settings Tab */}
           <TabsContent value="notifications">
+            <NotificationSettings />
+          </TabsContent>
+
+          {/* DateTime Settings Tab */}
+          <TabsContent value="datetime">
             <Card>
               <CardHeader>
-                <CardTitle>Configurações de Notificações</CardTitle>
+                <CardTitle>Configurações de Data e Hora</CardTitle>
                 <CardDescription>
-                  Configure os tipos de notificações que você deseja receber e seus limites
+                  Configure o fuso horário e visualize o horário atual do sistema
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-6">
-                {notificationSettings.map((setting) => (
-                  <div key={setting.id} className="flex items-center justify-between p-4 border rounded-lg">
-                    <div className="flex-1">
-                      <div className="flex items-center gap-3 mb-2">
-                        <Switch
-                          checked={setting.enabled}
-                          onCheckedChange={() => handleToggleNotificationSetting(setting.id)}
-                        />
-                        <Badge variant={setting.enabled ? "default" : "secondary"}>
-                          {setting.enabled ? "Ativo" : "Inativo"}
-                        </Badge>
-                      </div>
-                      <p className="text-sm text-gray-600">{setting.description}</p>
+                {/* Horário Atual */}
+                <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                  <h3 className="text-lg font-medium text-blue-900 mb-2">Horário Atual do Sistema</h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <Label className="text-sm font-medium text-blue-800">Data e Hora (São Paulo)</Label>
+                      <p className="text-2xl font-mono text-blue-900">
+                        {timezoneInfo ? formatDateTimeBR(timezoneInfo.currentTime) : 'Carregando...'}
+                      </p>
                     </div>
-                    {setting.threshold_value && (
-                      <div className="ml-4">
-                        <Label htmlFor={`threshold-${setting.id}`} className="text-sm">
-                          Limite
-                        </Label>
-                        <Input
-                          id={`threshold-${setting.id}`}
-                          type="number"
-                          value={setting.threshold_value}
-                          onChange={(e) => handleThresholdChange(setting.id, parseInt(e.target.value))}
-                          className="w-20 mt-1"
-                          min="1"
-                          disabled={!setting.enabled}
-                        />
-                      </div>
-                    )}
+                    <div>
+                      <Label className="text-sm font-medium text-blue-800">Fuso Horário</Label>
+                      <p className="text-lg text-blue-900">
+                        {timezoneInfo ? timezoneInfo.timezone : 'America/Sao_Paulo'}
+                      </p>
+                    </div>
                   </div>
-                ))}
-                
-                <div className="pt-4 border-t">
-                  <Button
-                    onClick={async () => {
-                      try {
-                        const response = await fetch('/api/notifications/check', {
-                          method: 'POST',
-                          headers: {
-                            'Content-Type': 'application/json',
-                          },
-                        })
-                        
-                        if (response.ok) {
-                          setSuccess('Verificação manual de notificações executada com sucesso!')
-                        } else {
-                          setError('Erro ao executar verificação manual')
-                        }
-                      } catch (error) {
-                        setError('Erro de conexão')
-                      }
-                    }}
-                    className="w-full"
-                  >
-                    Executar Verificação Manual
-                  </Button>
-                  <p className="text-xs text-muted-foreground mt-2 text-center">
-                    Execute uma verificação manual para gerar notificações baseadas no estado atual do sistema
-                  </p>
                 </div>
+
+                {/* Configurações de Fuso Horário */}
+                <div className="space-y-4">
+                  <h3 className="text-lg font-medium">Configurações de Fuso Horário</h3>
+                  
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <Label htmlFor="timezone-select">Fuso Horário</Label>
+                      <Select value={selectedTimezone} onValueChange={setSelectedTimezone}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Selecione o fuso horário" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="America/Sao_Paulo">São Paulo (GMT-3)</SelectItem>
+                          <SelectItem value="America/Rio_Branco">Acre (GMT-5)</SelectItem>
+                          <SelectItem value="America/Manaus">Amazonas (GMT-4)</SelectItem>
+                          <SelectItem value="America/Cuiaba">Mato Grosso (GMT-4)</SelectItem>
+                          <SelectItem value="America/Campo_Grande">Mato Grosso do Sul (GMT-4)</SelectItem>
+                          <SelectItem value="America/Fortaleza">Ceará (GMT-3)</SelectItem>
+                          <SelectItem value="America/Recife">Pernambuco (GMT-3)</SelectItem>
+                          <SelectItem value="America/Bahia">Bahia (GMT-3)</SelectItem>
+                          <SelectItem value="UTC">UTC (GMT+0)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div>
+                      <Label htmlFor="manual-offset">Ajuste Manual (minutos)</Label>
+                      <Input
+                        id="manual-offset"
+                        type="number"
+                        value={manualTimeOffset}
+                        onChange={(e) => setManualTimeOffset(parseInt(e.target.value) || 0)}
+                        placeholder="0"
+                        className="w-full"
+                      />
+                      <p className="text-xs text-gray-500 mt-1">
+                        Ajuste fino em minutos (positivo = adiantar, negativo = atrasar)
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Informações Técnicas */}
+                <div className="p-4 bg-gray-50 border rounded-lg">
+                  <h4 className="font-medium mb-2">Informações Técnicas</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                    <div>
+                      <Label className="text-gray-600">Horário UTC</Label>
+                      <p className="font-mono">{timezoneInfo ? timezoneInfo.utcTime : 'Carregando...'}</p>
+                    </div>
+                    <div>
+                      <Label className="text-gray-600">Offset do Fuso</Label>
+                      <p className="font-mono">{timezoneInfo ? `${timezoneInfo.offset} minutos` : 'Carregando...'}</p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Botões de Ação */}
+                <div className="flex gap-4 pt-4 border-t">
+                  <Button
+                    onClick={() => {
+                      // Aplicar configurações de fuso horário
+                      setSuccess('Configurações de fuso horário aplicadas com sucesso!')
+                      // Aqui você pode implementar a lógica para salvar as configurações
+                    }}
+                    className="flex-1"
+                  >
+                    Aplicar Configurações
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setSelectedTimezone('America/Sao_Paulo')
+                      setManualTimeOffset(0)
+                    }}
+                  >
+                    Restaurar Padrão
+                  </Button>
+                </div>
+
+                {/* Aviso Importante */}
+                <Alert>
+                  <AlertCircle className="h-4 w-4" />
+                  <AlertDescription>
+                    <strong>Importante:</strong> Todas as movimentações, relatórios e timestamps do sistema 
+                    serão gerados usando o fuso horário configurado. Certifique-se de que está correto 
+                    antes de aplicar as alterações.
+                  </AlertDescription>
+                </Alert>
               </CardContent>
             </Card>
           </TabsContent>

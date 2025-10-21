@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Search, Trash2, Edit } from "lucide-react"
 import type { SupplyType } from "@/lib/types"
+import { toSaoPauloISO } from "@/lib/utils"
 
 interface Dispatch {
   id: string
@@ -26,13 +27,14 @@ interface Dispatch {
   sector_id?: string | number
   subsector_id?: string | number
 }
-import { DispatchDialog } from "@/components/dispatch-dialog"
 import { format } from "date-fns"
 import { ptBR } from "date-fns/locale"
 import { useToast } from "@/hooks/use-toast"
 import { Pagination } from "@/components/pagination"
 import { ConfirmationDialog } from "@/components/confirmation-dialog"
 import { useConfirmation } from "@/hooks/use-confirmation"
+import { Plus } from "lucide-react"
+import Link from "next/link"
 
 export default function DispatchesPage() {
   const [dispatches, setDispatches] = useState<Dispatch[]>([])
@@ -43,6 +45,7 @@ export default function DispatchesPage() {
   const [filterSector, setFilterSector] = useState<string>("all")
   const [currentPage, setCurrentPage] = useState(1)
   const [itemsPerPage, setItemsPerPage] = useState(15)
+
   const { toast } = useToast()
   const confirmation = useConfirmation()
 
@@ -146,7 +149,15 @@ export default function DispatchesPage() {
     setCurrentPage(1) // Reset to first page when changing items per page
   }
 
-  const handleSave = async (dispatchData: Partial<Dispatch>) => {
+  const handleSave = async () => {
+    await fetchDispatches()
+    toast({
+      title: "Sucesso",
+      description: "Saída registrada com sucesso",
+    })
+  }
+
+  const handleSaveOld = async (dispatchData: Partial<Dispatch>) => {
     console.log("=== HANDLE SAVE INICIADO ===")
     console.log("Dados recebidos do formulário:", dispatchData)
     
@@ -199,7 +210,7 @@ export default function DispatchesPage() {
           quantity: Number(dispatchData.quantity) || 1,
           responsible: dispatchData.responsible || "",
           notes: dispatchData.observation || null,
-          movement_date: dispatchData.date ? new Date(dispatchData.date).toISOString() : new Date().toISOString(),
+          movement_date: dispatchData.date ? toSaoPauloISO(new Date(dispatchData.date)) : toSaoPauloISO(),
         }
       } else {
         // Para criação, encontrar IDs baseados nos nomes/valores selecionados
@@ -249,7 +260,7 @@ export default function DispatchesPage() {
           quantity: Number(dispatchData.quantity) || 1,
           responsible: dispatchData.responsible || "",
           notes: dispatchData.observation || null,
-          movement_date: dispatchData.date ? new Date(dispatchData.date).toISOString() : new Date().toISOString(),
+          movement_date: dispatchData.date ? toSaoPauloISO(new Date(dispatchData.date)) : toSaoPauloISO(),
         }
       }
       
@@ -429,7 +440,12 @@ export default function DispatchesPage() {
               </SelectContent>
             </Select>
           </div>
-          <DispatchDialog onSave={handleSave} />
+          <Button asChild>
+            <Link href="/saidas/registrar">
+              <Plus className="h-4 w-4 mr-2" />
+              Registrar Saída
+            </Link>
+          </Button>
         </div>
 
         {/* Table */}
@@ -459,7 +475,10 @@ export default function DispatchesPage() {
                   <TableRow key={dispatch.id}>
                     <TableCell className="font-medium">{formatDate(dispatch.date)}</TableCell>
                     <TableCell>
-                      <Badge variant={dispatch.supplyType === "Toner" ? "default" : "secondary"}>
+                      <Badge 
+                        variant={dispatch.supplyType?.toLowerCase() === "tinta" ? "outline" : "default"}
+                        className={dispatch.supplyType?.toLowerCase() === "tinta" ? "bg-purple-100 text-purple-800 border-purple-200" : ""}
+                      >
                         {dispatch.supplyType}
                       </Badge>
                     </TableCell>
@@ -470,7 +489,7 @@ export default function DispatchesPage() {
                     <TableCell>{dispatch.responsible}</TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-2">
-                        <DispatchDialog dispatch={dispatch} onSave={handleSave} />
+
                         <Button
                           variant="outline"
                           size="sm"

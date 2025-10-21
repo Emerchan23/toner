@@ -64,8 +64,33 @@ export async function PUT(
     
     // Check if notification exists and belongs to user
     const existingNotification = await db.findById('notifications', params.id)
+    
+    console.log('🔔 [DEBUG] DELETE notification by ID:', {
+      requestedId: params.id,
+      foundNotification: existingNotification,
+      userId: session.user?.userId,
+      userIdType: typeof session.user?.userId,
+      notificationUserId: existingNotification?.user_id,
+      notificationUserIdType: typeof existingNotification?.user_id
+    })
 
-    if (!existingNotification || existingNotification.user_id !== session.user?.userId) {
+    if (!existingNotification) {
+      return NextResponse.json(
+        { error: 'Notification not found' },
+        { status: 404 }
+      )
+    }
+
+    // Check user ownership with type conversion
+    const sessionUserId = String(session.user?.userId)
+    const notificationUserId = String(existingNotification.user_id)
+    
+    if (notificationUserId !== sessionUserId) {
+      console.log('🔔 [DEBUG] User ID mismatch:', {
+        sessionUserId,
+        notificationUserId,
+        match: notificationUserId === sessionUserId
+      })
       return NextResponse.json(
         { error: 'Notification not found' },
         { status: 404 }

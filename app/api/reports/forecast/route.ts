@@ -44,7 +44,10 @@ export async function GET(request: NextRequest) {
         acc[supplyId] = {
           supply: supply,
           monthlyConsumption: {},
-          totalConsumption: 0
+          totalConsumption: 0,
+          // Adicionar informações de cor/tipo para análise diferenciada
+          color: supply?.color || 'N/A',
+          type: supply?.type || 'N/A'
         }
       }
       
@@ -79,8 +82,30 @@ export async function GET(request: NextRequest) {
         const estimatedEmptyDate = new Date()
         estimatedEmptyDate.setMonth(estimatedEmptyDate.getMonth() + Math.floor(monthsUntilEmpty))
         
-        // Quantidade recomendada para compra
-        const purchaseMultiplier = parseInt(periodo) <= 6 ? 3 : Math.min(6, Math.ceil(parseInt(periodo) / 2))
+        // Aplicar multiplicadores diferenciados por tipo/cor de toner
+        let purchaseMultiplier = parseInt(periodo) <= 6 ? 3 : Math.min(6, Math.ceil(parseInt(periodo) / 2))
+        
+        // Ajustar multiplicador baseado no tipo e cor do toner
+        const supplyColor = (supply.color || '').toUpperCase()
+        const supplyType = (supply.type || '').toLowerCase()
+        
+        if (supplyType === 'toner') {
+          if (supplyColor === 'PRETO' || supplyColor === 'BLACK') {
+            // Toner preto tem maior consumo, aumentar multiplicador
+            purchaseMultiplier = Math.ceil(purchaseMultiplier * 1.5)
+          } else if (['CIANO', 'CYAN', 'MAGENTA', 'AMARELO', 'YELLOW'].includes(supplyColor)) {
+            // Toners coloridos têm consumo similar entre si, mas menor que preto
+            purchaseMultiplier = Math.ceil(purchaseMultiplier * 1.2)
+          }
+        } else if (supplyType === 'tinta') {
+          // Tintas têm padrão diferente de consumo
+          if (supplyColor === 'PRETO' || supplyColor === 'BLACK') {
+            purchaseMultiplier = Math.ceil(purchaseMultiplier * 1.3)
+          } else {
+            purchaseMultiplier = Math.ceil(purchaseMultiplier * 1.1)
+          }
+        }
+        
         const recommendedPurchase = Math.ceil(averageMonthlyConsumption * purchaseMultiplier)
         
         return {
@@ -89,19 +114,29 @@ export async function GET(request: NextRequest) {
             name: supply.name,
             brand: supply.brand,
             type: supply.type,
+            color: supply.color || 'N/A',
             current_stock: currentStock,
             min_stock: supply.min_stock || 0
           },
           consumption: {
             totalConsumption,
             averageMonthlyConsumption: Math.round(averageMonthlyConsumption * 100) / 100,
-            monthsAnalyzed: months
+            monthsAnalyzed: months,
+            // Adicionar padrão de consumo baseado no tipo/cor
+            consumptionPattern: supplyType === 'toner' && (supplyColor === 'PRETO' || supplyColor === 'BLACK') ? 'alto' :
+                               supplyType === 'toner' && ['CIANO', 'CYAN', 'MAGENTA', 'AMARELO', 'YELLOW'].includes(supplyColor) ? 'médio' :
+                               supplyType === 'tinta' && (supplyColor === 'PRETO' || supplyColor === 'BLACK') ? 'médio-alto' : 'baixo'
           },
           forecast: {
             monthsUntilEmpty: Math.round(monthsUntilEmpty * 100) / 100,
             estimatedEmptyDate: estimatedEmptyDate.toISOString().split('T')[0],
             recommendedPurchase,
-            status: monthsUntilEmpty < 1 ? 'crítico' : monthsUntilEmpty < 2 ? 'atenção' : 'normal'
+            status: monthsUntilEmpty < 1 ? 'crítico' : monthsUntilEmpty < 2 ? 'atenção' : 'normal',
+            // Adicionar informações específicas por tipo
+            purchaseMultiplier: purchaseMultiplier,
+            colorCategory: supplyType === 'toner' && (supplyColor === 'PRETO' || supplyColor === 'BLACK') ? 'toner-preto' :
+                          supplyType === 'toner' && ['CIANO', 'CYAN', 'MAGENTA', 'AMARELO', 'YELLOW'].includes(supplyColor) ? 'toner-colorido' :
+                          supplyType === 'tinta' ? 'tinta' : 'outros'
           }
         }
       } else {
@@ -115,19 +150,23 @@ export async function GET(request: NextRequest) {
             name: supply.name,
             brand: supply.brand,
             type: supply.type,
+            color: supply.color || 'N/A',
             current_stock: currentStock,
             min_stock: minStock
           },
           consumption: {
             totalConsumption: 0,
             averageMonthlyConsumption: 0,
-            monthsAnalyzed: 0
+            monthsAnalyzed: 0,
+            consumptionPattern: 'sem-dados'
           },
           forecast: {
             monthsUntilEmpty: 999,
             estimatedEmptyDate: null,
             recommendedPurchase: currentStock < minStock ? Math.max(minStock - currentStock, 5) : 0,
-            status: currentStock < minStock ? 'atenção' : 'normal'
+            status: currentStock < minStock ? 'atenção' : 'normal',
+            purchaseMultiplier: 0,
+            colorCategory: 'sem-dados'
           }
         }
       }

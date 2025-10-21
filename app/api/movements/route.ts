@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getDb, generateId, formatDate } from "@/lib/db"
+import { getCurrentDateTimeSP, toSaoPauloISO } from "@/lib/utils"
 
 // GET - Listar todas as movimentações com filtros
 export async function GET(request: NextRequest) {
@@ -112,7 +113,7 @@ export async function POST(request: NextRequest) {
 
     console.log("[API] Dados recebidos no POST:", body)
     
-    // Criar dados da movimentação
+    // Criar dados da movimentação com timestamp correto de São Paulo
     const movementData = {
       type: body.type,
       supply_id: body.supply_id,
@@ -123,7 +124,9 @@ export async function POST(request: NextRequest) {
       quantity: body.quantity,
       responsible: body.responsible,
       notes: body.notes || null,
-      movement_date: body.movement_date,
+      movement_date: body.movement_date ? toSaoPauloISO(new Date(body.movement_date)) : toSaoPauloISO(),
+      created_at: toSaoPauloISO(),
+      updated_at: toSaoPauloISO(),
     }
     
     console.log("[API] Dados da movimentação preparados:", movementData)

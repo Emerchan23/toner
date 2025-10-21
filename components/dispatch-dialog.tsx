@@ -4,96 +4,94 @@ import type React from "react"
 
 import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Badge } from "@/components/ui/badge"
-import { Plus, Search } from "lucide-react"
+import { Textarea } from "@/components/ui/textarea"
+import { Search, X, Printer, Package } from "lucide-react"
+import { Checkbox } from "@/components/ui/checkbox"
+import { DateInputBR } from "@/components/ui/date-input-br"
 import type { Dispatch, SupplyType } from "@/lib/types"
+import { getCurrentDateTimeSP } from "@/lib/utils"
 
 interface DispatchDialogProps {
-  dispatch?: Dispatch
-  onSave: (dispatch: Partial<Dispatch>) => void
+  isOpen: boolean
+  onClose: () => void
+  onSave: () => void
 }
 
-export function DispatchDialog({ dispatch, onSave }: DispatchDialogProps) {
-  const [open, setOpen] = useState(false)
+interface SelectedSupply {
+  supply_id: string
+  supply_name: string
+  supply_type: string
+  supply_color?: string
+  quantity: number
+  selected: boolean
+}
+
+export function DispatchDialog({ isOpen, onClose, onSave }: DispatchDialogProps) {
   const [printers, setPrinters] = useState<any[]>([])
   const [sectors, setSectors] = useState<any[]>([])
+  const [subsectors, setSubsectors] = useState<any[]>([])
   const [printerSearchTerm, setPrinterSearchTerm] = useState("")
   const [sectorSearchTerm, setSectorSearchTerm] = useState("")
   const [subsectorSearchTerm, setSubsectorSearchTerm] = useState("")
-  const [formData, setFormData] = useState<Partial<Dispatch>>({
-    date: new Date().toISOString().slice(0, 16),
-    supplyType: "Toner",
-    printerId: "",
+  const [selectedPrinter, setSelectedPrinter] = useState<any>(null)
+  const [selectedSupplies, setSelectedSupplies] = useState<SelectedSupply[]>([])
+  // Funções para obter data e hora de São Paulo separadamente
+  const getSaoPauloDate = () => {
+    const now = new Date()
+    const spTime = now.toLocaleString('pt-BR', { 
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit', 
+      day: '2-digit'
+    })
+    
+    // Converter formato brasileiro (DD/MM/YYYY) para formato date input (YYYY-MM-DD)
+    const [day, month, year] = spTime.split('/')
+    return `${year}-${month}-${day}`
+  }
+
+  const getSaoPauloTime = () => {
+    const now = new Date()
+    const spTime = now.toLocaleString('pt-BR', { 
+      timeZone: 'America/Sao_Paulo',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    })
+    
+    return spTime // Já retorna no formato HH:MM
+  }
+
+  const [formData, setFormData] = useState({
+    date: getSaoPauloDate(),
+    time: getSaoPauloTime(),
+    supplyType: "",
     sector: "",
     subsector: "",
-    quantity: 1,
     responsible: "",
     observation: "",
   })
 
   useEffect(() => {
-    if (open) {
+    if (isOpen) {
       fetchPrinters()
       fetchSectors()
-      
-      // Atualizar formData quando dispatch mudar
-      if (dispatch) {
-        console.log("Carregando dados do dispatch para edição:", dispatch)
-        setFormData({
-          ...dispatch,
-          date: dispatch.movement_date ? new Date(dispatch.movement_date).toISOString().slice(0, 16) : new Date().toISOString().slice(0, 16),
-          supplyType: dispatch.supply_type || "Toner",
-          printerId: dispatch.printer_id?.toString() || "",
-          sector: dispatch.sector_name || "",
-          subsector: dispatch.subsector_name || "",
-          quantity: dispatch.quantity || 1,
-          responsible: dispatch.responsible || "",
-          observation: dispatch.notes || "",
-        })
-      } else {
-        // Reset para valores padrão quando não há dispatch
-        setFormData({
-          date: new Date().toISOString().slice(0, 16),
-          supplyType: "Toner",
-          printerId: "",
-          sector: "",
-          subsector: "",
-          quantity: 1,
-          responsible: "",
-          observation: "",
-        })
-      }
     }
-  }, [open, dispatch])
+  }, [isOpen])
 
   const fetchPrinters = async () => {
     try {
-      console.log("Iniciando carregamento de impressoras...")
       const response = await fetch("/api/printers")
-      console.log("Resposta da API de impressoras:", response.status, response.statusText)
       if (response.ok) {
         const data = await response.json()
-        console.log("Impressoras carregadas:", data)
-        console.log("Número de impressoras:", data.length)
         setPrinters(data)
-      } else {
-        console.error("Erro na resposta da API:", response.status, response.statusText)
       }
     } catch (error) {
-      console.error("Erro ao carregar impressoras:", error)
+      console.error("Erro ao buscar impressoras:", error)
     }
   }
 
@@ -105,292 +103,341 @@ export function DispatchDialog({ dispatch, onSave }: DispatchDialogProps) {
         setSectors(data)
       }
     } catch (error) {
-      console.error("Erro ao carregar setores:", error)
+      console.error("Erro ao buscar setores:", error)
     }
   }
 
-  const selectedSector = sectors.find((s) => s.name === formData.sector)
-
-  // Filter printers based on search term
-  const filteredPrinters = printers.filter((printer) => {
-    if (!printerSearchTerm) return true
-    
-    const searchLower = printerSearchTerm.toLowerCase()
-    
-    // Search by name/model/brand
-    const matchesName = printer.name?.toLowerCase().includes(searchLower) ||
-                       printer.model?.toLowerCase().includes(searchLower) ||
-                       printer.brand?.toLowerCase().includes(searchLower)
-    
-    // Search by tag
-    const matchesTag = printer.tag && (
-      Array.isArray(printer.tag) 
-        ? printer.tag.some(t => t.toLowerCase().includes(searchLower))
-        : printer.tag.toLowerCase().includes(searchLower)
-    )
-    
-    // Search by patrimonio
-    const matchesPatrimonio = printer.patrimonio && 
-                             printer.patrimonio.toLowerCase().includes(searchLower)
-    
-    return matchesName || matchesTag || matchesPatrimonio
-  })
-
-  console.log("Impressoras totais:", printers.length)
-  console.log("Impressoras filtradas:", filteredPrinters.length)
-  console.log("Termo de busca:", printerSearchTerm)
-  console.log("Impressoras filtradas:", filteredPrinters)
-
-  // Filter sectors based on search term
-  const filteredSectors = sectors.filter((sector) => {
-    if (!sectorSearchTerm) return true
-    
-    const searchLower = sectorSearchTerm.toLowerCase()
-    return sector.name?.toLowerCase().includes(searchLower)
-  })
-
-  // Filter subsectors based on search term
-  const filteredSubsectors = selectedSector?.subsectors.filter((subsector: any) => {
-    if (!subsectorSearchTerm) return true
-    
-    const searchLower = subsectorSearchTerm.toLowerCase()
-    return subsector.name?.toLowerCase().includes(searchLower)
-  }) || []
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    
-    console.log("=== DISPATCH DIALOG - SUBMIT INICIADO ===")
-    console.log("FormData completo:", formData)
-    
-    // Validação adicional para campos obrigatórios
-    if (!formData.printerId) {
-      console.log("❌ ERRO: Impressora não selecionada")
-      alert("Por favor, selecione uma impressora.")
-      return
-    }
-    
-    // Removidas validações de setor e subsetor - campos são apenas informativos
-    
-    if (!formData.responsible?.trim()) {
-      console.log("❌ ERRO: Responsável não informado")
-      alert("Por favor, informe o responsável.")
-      return
-    }
-    
-    if (!formData.quantity || formData.quantity < 1) {
-      console.log("❌ ERRO: Quantidade inválida")
-      alert("Por favor, informe uma quantidade válida.")
-      return
-    }
-    
-    const submitData = dispatch ? { ...formData, id: dispatch.id } : formData
-    console.log("✅ DADOS VÁLIDOS - Enviando para onSave:", submitData)
-    console.log("Tipo de operação:", dispatch ? "EDIÇÃO" : "CRIAÇÃO")
-    
+  const fetchSubsectors = async (sectorId: string) => {
     try {
-      onSave(submitData)
-      console.log("✅ onSave executado com sucesso")
-      setOpen(false)
+      const response = await fetch(`/api/sectors/${sectorId}/subsectors`)
+      if (response.ok) {
+        const data = await response.json()
+        setSubsectors(data)
+      }
     } catch (error) {
-      console.error("❌ ERRO no onSave:", error)
+      console.error("Erro ao buscar subsetores:", error)
+    }
+  }
+
+  const filteredPrinters = printers.filter(printer =>
+    printer.brand?.toLowerCase().includes(printerSearchTerm.toLowerCase()) ||
+    printer.model?.toLowerCase().includes(printerSearchTerm.toLowerCase()) ||
+    printer.tag?.toLowerCase().includes(printerSearchTerm.toLowerCase()) ||
+    printer.patrimonio?.toLowerCase().includes(printerSearchTerm.toLowerCase()) ||
+    printer.sector_name?.toLowerCase().includes(printerSearchTerm.toLowerCase()) ||
+    printer.subsector_name?.toLowerCase().includes(printerSearchTerm.toLowerCase())
+  )
+
+  // Buscar suprimentos da impressora selecionada
+  const fetchPrinterSupplies = async (printerId: string) => {
+    try {
+      const response = await fetch(`/api/printers/${printerId}`)
+      if (response.ok) {
+        const printer = await response.json()
+        if (printer.supplies && printer.supplies.length > 0) {
+          const suppliesWithSelection = printer.supplies.map((supply: any) => ({
+            supply_id: supply.supply_id,
+            supply_name: supply.supply_name,
+            supply_type: supply.supply_type,
+            supply_color: supply.supply_color,
+            quantity: 1,
+            selected: false
+          }))
+          setSelectedSupplies(suppliesWithSelection)
+        } else {
+          setSelectedSupplies([])
+        }
+      }
+    } catch (error) {
+      console.error("Erro ao buscar suprimentos da impressora:", error)
+      setSelectedSupplies([])
+    }
+  }
+
+  // Atualizar quando impressora for selecionada
+  const handlePrinterSelect = (printer: any) => {
+    setSelectedPrinter(printer)
+    setFormData(prev => ({
+      ...prev,
+      sector: printer.sector_name || "",
+      subsector: printer.subsector_name || "",
+    }))
+    
+    // Buscar suprimentos da impressora
+    if (printer.id) {
+      fetchPrinterSupplies(printer.id)
+    }
+  }
+
+  // Alternar seleção de suprimento
+  const toggleSupplySelection = (index: number) => {
+    const updated = [...selectedSupplies]
+    updated[index].selected = !updated[index].selected
+    setSelectedSupplies(updated)
+  }
+
+  // Atualizar quantidade de suprimento
+  const updateSupplyQuantity = (index: number, quantity: number) => {
+    const updated = [...selectedSupplies]
+    updated[index].quantity = Math.max(1, quantity)
+    setSelectedSupplies(updated)
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+
+    // Validações
+    if (!selectedPrinter) {
+      alert("Por favor, selecione uma impressora")
+      return
+    }
+
+    const selectedSuppliesForDispatch = selectedSupplies.filter(s => s.selected)
+    if (selectedSuppliesForDispatch.length === 0) {
+      alert("Por favor, selecione pelo menos um suprimento")
+      return
+    }
+
+    if (!formData.responsible.trim()) {
+      alert("Por favor, informe o responsável")
+      return
+    }
+
+    try {
+      // Preparar dados para envio em lote
+      const movements = selectedSuppliesForDispatch.map(supply => ({
+        supply_id: supply.supply_id,
+        supply_type: supply.supply_type,
+        quantity: supply.quantity
+      }))
+
+      const commonData = {
+        type: "saida",
+        printer_id: selectedPrinter.id,
+        sector_id: selectedPrinter.sector_id,
+        subsector_id: selectedPrinter.subsector_id,
+        responsible: formData.responsible,
+        notes: formData.observation,
+        movement_date: `${formData.date}T${formData.time}`,
+      }
+
+      const response = await fetch("/api/movements/bulk", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          movements,
+          common_data: commonData
+        }),
+      })
+
+      if (response.ok) {
+        const result = await response.json()
+        console.log("Saída registrada com sucesso:", result)
+        onSave()
+        onClose()
+        
+        // Reset form
+        setSelectedPrinter(null)
+        setSelectedSupplies([])
+        setFormData({
+          date: getSaoPauloDate(),
+          time: getSaoPauloTime(),
+          supplyType: "",
+          sector: "",
+          subsector: "",
+          responsible: "",
+          observation: "",
+        })
+      } else {
+        const error = await response.json()
+        alert(`Erro ao registrar saída: ${error.error}`)
+      }
+    } catch (error) {
+      console.error("Erro ao registrar saída:", error)
+      alert("Erro ao registrar saída")
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        {dispatch ? (
-          <Button variant="ghost" size="sm">
-            Editar
-          </Button>
-        ) : (
-          <Button>
-            <Plus className="mr-2 h-4 w-4" />
-            Registrar Saída
-          </Button>
-        )}
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-[700px] max-h-[90vh] overflow-y-auto">
-        <form onSubmit={handleSubmit}>
-          <DialogHeader className="pb-6">
-            <DialogTitle>{dispatch ? "Editar Saída" : "Registrar Saída de Suprimento"}</DialogTitle>
-            <DialogDescription>Preencha os dados do despacho de suprimento abaixo.</DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-6 py-6">
-            <div className="grid grid-cols-2 gap-6">
-              <div className="grid gap-3">
-                <Label htmlFor="date" className="text-sm font-medium">Data e Hora *</Label>
-                <Input
-                  id="date"
-                  type="datetime-local"
-                  value={formData.date?.slice(0, 16)}
-                  onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                  required
-                  disabled={false}
-                  className="h-11"
-                />
-              </div>
-              <div className="grid gap-3">
-                <Label htmlFor="supplyType" className="text-sm font-medium">Tipo de Suprimento *</Label>
-                <Select
-                  value={formData.supplyType}
-                  onValueChange={(value: SupplyType) => setFormData({ ...formData, supplyType: value })}
-                  disabled={false}
-                  required
-                >
-                  <SelectTrigger id="supplyType" className="h-11">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Toner">Toner</SelectItem>
-                    <SelectItem value="Tinta">Tinta</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+    <Dialog open={isOpen} onOpenChange={onClose}>
+      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Package className="h-5 w-5" />
+            Registrar Saída de Suprimento
+          </DialogTitle>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Data e Hora */}
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <Label htmlFor="date">Data *</Label>
+              <DateInputBR
+                id="date"
+                value={formData.date}
+                onChange={(value) => setFormData(prev => ({ ...prev, date: value }))}
+                required
+              />
             </div>
-            <div className="grid gap-3">
-              <Label htmlFor="printerId" className="text-sm font-medium">Impressora *</Label>
-              <div className="space-y-2">
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    placeholder="Buscar por nome, modelo, marca, tag ou patrimônio..."
-                    value={printerSearchTerm}
-                    onChange={(e) => setPrinterSearchTerm(e.target.value)}
-                    className="pl-10"
-                  />
-                </div>
-                <Select
-                  value={formData.printerId}
-                  onValueChange={(value) => {
-                    console.log("Impressora selecionada:", value)
-                    const selectedPrinter = printers.find(p => p.id === value)
-                    console.log("Dados da impressora selecionada:", selectedPrinter)
-                    
-                    setFormData({ 
-                      ...formData, 
-                      printerId: value,
-                      sector: selectedPrinter?.sector || "",
-                      subsector: selectedPrinter?.subsector || ""
-                    })
-                  }}
-                  disabled={false}
-                  required
-                >
-                  <SelectTrigger id="printerId" className="w-full h-11">
-                    <SelectValue placeholder="Selecione a impressora" />
-                  </SelectTrigger>
-                  <SelectContent className="w-full">
-                    {filteredPrinters.length === 0 ? (
-                      <div className="p-2 text-sm text-muted-foreground">
-                        Nenhuma impressora encontrada
-                      </div>
-                    ) : (
-                      filteredPrinters.map((printer) => {
-                        console.log("Renderizando impressora:", printer)
-                        return (
-                          <SelectItem key={printer.id} value={printer.id} className="w-full">
-                            <div className="w-full min-w-[300px] flex items-center gap-2">
-                              <div className="flex-1">
-                                <span className="font-medium text-base">{printer.brand} {printer.model}</span>
-                                <span className="text-sm text-muted-foreground"> - {printer.sector}</span>
-                              </div>
-                              <div className="flex gap-1 flex-wrap">
-                                {printer.tag && (
-                                  Array.isArray(printer.tag) 
-                                    ? printer.tag.map((tag, index) => (
-                                        <Badge key={index} variant="secondary" className="text-xs">
-                                          {tag}
-                                        </Badge>
-                                      ))
-                                    : <Badge variant="secondary" className="text-xs">
-                                        {printer.tag}
-                                      </Badge>
-                                )}
-                              </div>
-                            </div>
-                          </SelectItem>
-                        )
-                      })
-                    )}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-6">
-              <div className="grid gap-3">
-                <Label htmlFor="sector" className="text-sm font-medium">Setor</Label>
-                <Input
-                  id="sector"
-                  value={formData.sector || ""}
-                  placeholder="Setor será preenchido automaticamente"
-                  disabled={true}
-                  className="bg-muted h-11"
-                />
-              </div>
-              <div className="grid gap-3">
-                <Label htmlFor="subsector" className="text-sm font-medium">Subsetor</Label>
-                <Input
-                  id="subsector"
-                  value={formData.subsector || ""}
-                  placeholder="Subsetor será preenchido automaticamente"
-                  disabled={true}
-                  className="bg-muted h-11"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-6">
-              <div className="grid gap-3">
-                <Label htmlFor="quantity" className="text-sm font-medium">Quantidade *</Label>
-                <Input
-                  id="quantity"
-                  type="number"
-                  min="1"
-                  value={formData.quantity}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      quantity: Number.parseInt(e.target.value) || 1,
-                    })
-                  }
-                  required
-                  disabled={false}
-                  className="h-11"
-                />
-              </div>
-              <div className="grid gap-3">
-                <Label htmlFor="responsible" className="text-sm font-medium">Responsável *</Label>
-                <Input
-                  id="responsible"
-                  value={formData.responsible}
-                  onChange={(e) => setFormData({ ...formData, responsible: e.target.value })}
-                  placeholder="Nome do responsável"
-                  required
-                  disabled={false}
-                  className="h-11"
-                />
-              </div>
-            </div>
-            <div className="grid gap-3">
-              <Label htmlFor="observation" className="text-sm font-medium">Observação</Label>
-              <Textarea
-                id="observation"
-                value={formData.observation}
-                onChange={(e) => setFormData({ ...formData, observation: e.target.value })}
-                placeholder="Observações adicionais (opcional)"
-                rows={4}
-                disabled={false}
-                className="min-h-[100px] resize-none"
+            <div>
+              <Label htmlFor="time">Hora *</Label>
+              <Input
+                id="time"
+                type="time"
+                value={formData.time}
+                onChange={(e) => setFormData(prev => ({ ...prev, time: e.target.value }))}
+                required
               />
             </div>
           </div>
-          <DialogFooter className="pt-6 gap-3">
-            <Button type="button" variant="outline" onClick={() => setOpen(false)} className="px-6">
+
+          {/* Seleção de Impressora */}
+          <div>
+            <Label>Impressora *</Label>
+            <div className="relative">
+              <Search className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
+              <Input
+                placeholder="Buscar por nome, modelo, marca, tag ou patrimônio..."
+                value={printerSearchTerm}
+                onChange={(e) => setPrinterSearchTerm(e.target.value)}
+                className="pl-10"
+              />
+            </div>
+            
+            {printerSearchTerm && (
+              <div className="mt-2 max-h-40 overflow-y-auto border rounded-md">
+                {filteredPrinters.map((printer) => (
+                  <div
+                    key={printer.id}
+                    className="p-3 hover:bg-gray-50 cursor-pointer border-b last:border-b-0"
+                    onClick={() => {
+                      handlePrinterSelect(printer)
+                      setPrinterSearchTerm("")
+                    }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Printer className="h-4 w-4 text-gray-500" />
+                      <div>
+                        <div className="font-medium">
+                          {printer.brand} {printer.model}
+                        </div>
+                        <div className="text-sm text-gray-500">
+                          {printer.sector_name} - {printer.subsector_name}
+                          {printer.tag && ` • Tag: ${printer.tag}`}
+                          {printer.patrimonio && ` • Patrimônio: ${printer.patrimonio}`}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {selectedPrinter && (
+              <div className="mt-2 p-3 bg-blue-50 border border-blue-200 rounded-md">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Printer className="h-4 w-4 text-blue-600" />
+                    <div>
+                      <div className="font-medium text-blue-900">
+                        {selectedPrinter.brand} {selectedPrinter.model}
+                      </div>
+                      <div className="text-sm text-blue-700">
+                        {selectedPrinter.sector_name} - {selectedPrinter.subsector_name}
+                      </div>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setSelectedPrinter(null)
+                      setSelectedSupplies([])
+                    }}
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Suprimentos da Impressora */}
+          {selectedSupplies.length > 0 && (
+            <div>
+              <Label>Suprimentos Disponíveis</Label>
+              <div className="mt-2 space-y-2 max-h-40 overflow-y-auto border rounded-md p-2">
+                {selectedSupplies.map((supply, index) => (
+                  <div key={supply.supply_id} className="flex items-center justify-between p-2 border rounded">
+                    <div className="flex items-center gap-2">
+                      <Checkbox
+                        checked={supply.selected}
+                        onCheckedChange={() => toggleSupplySelection(index)}
+                      />
+                      <div>
+                        <div className="font-medium">{supply.supply_name}</div>
+                        <div className="text-sm text-gray-500">
+                          {supply.supply_type}
+                          {supply.supply_color && ` - ${supply.supply_color}`}
+                        </div>
+                      </div>
+                    </div>
+                    {supply.selected && (
+                      <div className="flex items-center gap-2">
+                        <Label htmlFor={`quantity-${index}`} className="text-sm">Qtd:</Label>
+                        <Input
+                          id={`quantity-${index}`}
+                          type="number"
+                          min="1"
+                          value={supply.quantity}
+                          onChange={(e) => updateSupplyQuantity(index, parseInt(e.target.value) || 1)}
+                          className="w-20"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Responsável */}
+          <div>
+            <Label htmlFor="responsible">Responsável *</Label>
+            <Input
+              id="responsible"
+              placeholder="Nome do responsável"
+              value={formData.responsible}
+              onChange={(e) => setFormData(prev => ({ ...prev, responsible: e.target.value }))}
+              required
+            />
+          </div>
+
+          {/* Observação */}
+          <div>
+            <Label htmlFor="observation">Observação</Label>
+            <Textarea
+              id="observation"
+              placeholder="Observações adicionais (opcional)"
+              value={formData.observation}
+              onChange={(e) => setFormData(prev => ({ ...prev, observation: e.target.value }))}
+              rows={3}
+            />
+          </div>
+
+          {/* Botões */}
+          <div className="flex justify-end gap-2 pt-4">
+            <Button type="button" variant="outline" onClick={onClose}>
               Cancelar
             </Button>
-            <Button type="submit" className="px-6">{dispatch ? "Salvar Alterações" : "Registrar"}</Button>
-          </DialogFooter>
+            <Button type="submit">
+              Registrar
+            </Button>
+          </div>
         </form>
       </DialogContent>
     </Dialog>
