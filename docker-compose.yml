@@ -50,16 +50,8 @@ services:
 volumes:
   toner-database:
     driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: /media/ZimaOS-HD/gestao-database/SupraToner
   toner-logs:
     driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: ./data/logs
 
 # Rede personalizada para isolamento
 networks:
